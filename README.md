@@ -29,3 +29,7 @@ Jokers, a pot, and house-specific payment rules are not included. Win payouts us
 ## Arcade metadata
 
 See [docs/arcade-metadata.md](docs/arcade-metadata.md) for the game-owned manifest and screenshot provenance.
+
+## TypeScript source
+
+Run `npm ci`, `npm run typecheck` and `npm run build` before committing `app.ts` and its emitted `app.js`. Pages continues to serve `app.js` directly.
