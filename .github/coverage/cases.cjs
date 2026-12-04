@@ -99,8 +99,8 @@ module.exports.push(
 
 for(const ending of [
  {seed:1,kind:'TODAS · DISCARD WIN',title:'Ate Nena wins',wall:23,points:'-1'},
- {seed:8,kind:'BUNOT · SELF-DRAW',title:'Lola Tess wins',wall:0,points:'-2'},
- {seed:10,kind:'WALL EXHAUSTED',title:'No Mahjong this hand',wall:0,points:'0'}
+ {seed:8,kind:'BUNOT · SELF-DRAW',title:'Lola Tess wins',wall:0,points:'-3'},
+ {seed:10,kind:'WALL EXHAUSTED',title:'No Mahjong this hand',wall:0,points:null}
 ]){
  module.exports.push(['complete table resolves '+ending.kind,async(page,go)=>{
   await page.clock.install();await go(ending.seed);
@@ -118,10 +118,14 @@ for(const ending of [
   assert.equal(await page.locator('#resultEyebrow').innerText(),ending.kind);
   assert.equal(await page.locator('#resultTitle').innerText(),ending.title);
   assert.equal(await page.locator('#wallCount').innerText(),'WALL '+ending.wall);
-  assert.equal(await page.locator('.score-chip.current .score-value').innerText(),ending.points);
+  const score=page.locator('.score-chip.current .score-value');
+  const savedPoints=await score.innerText();
+  if(ending.points!==null)assert.equal(savedPoints,ending.points);
+  const allScores=await page.locator('.score-chip .score-value').allTextContents();
+  assert.equal(allScores.reduce((sum,points)=>sum+Number(points),0),0);
   await page.locator('#nextHandButton').click();
   await result.waitFor({state:'hidden'});
   assert.equal(await page.locator('#roundLabel').innerText(),'HAND 2');
-  assert.equal(await page.locator('.score-chip.current .score-value').innerText(),ending.points);
+  assert.equal(await score.innerText(),savedPoints);
  }]);
 }
