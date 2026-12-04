@@ -96,3 +96,32 @@ module.exports.push(
   assert.equal(await page.locator('#seat-0 .meld-area .meld').count(),0);
  }]
 );
+
+for(const ending of [
+ {seed:1,kind:'TODAS · DISCARD WIN',title:'Ate Nena wins',wall:23,points:'-1'},
+ {seed:8,kind:'BUNOT · SELF-DRAW',title:'Lola Tess wins',wall:0,points:'-2'},
+ {seed:10,kind:'WALL EXHAUSTED',title:'No Mahjong this hand',wall:0,points:'0'}
+]){
+ module.exports.push(['complete table resolves '+ending.kind,async(page,go)=>{
+  await page.clock.install();await go(ending.seed);
+  const result=page.locator('#resultDialog'), pass=page.getByRole('button',{name:'Pass',exact:true});
+  const discard=page.getByRole('button',{name:'Discard',exact:true});
+  const hand=page.locator('#seat-0 [data-tile-id]:enabled');
+  let turns=0, passes=0;
+  for(let step=0;step<80&&!(await result.isVisible());step++){
+   if(await pass.isVisible()){await pass.click();passes++;}
+   else if(await discard.isVisible()){await hand.first().click();await discard.click();turns++;}
+   await page.clock.runFor(6000);
+  }
+  await result.waitFor({timeout:15000});
+  assert.ok(turns>=8&&passes>=2,'the result followed a real sequence of discards and passes');
+  assert.equal(await page.locator('#resultEyebrow').innerText(),ending.kind);
+  assert.equal(await page.locator('#resultTitle').innerText(),ending.title);
+  assert.equal(await page.locator('#wallCount').innerText(),'WALL '+ending.wall);
+  assert.equal(await page.locator('.score-chip.current .score-value').innerText(),ending.points);
+  await page.locator('#nextHandButton').click();
+  await result.waitFor({state:'hidden'});
+  assert.equal(await page.locator('#roundLabel').innerText(),'HAND 2');
+  assert.equal(await page.locator('.score-chip.current .score-value').innerText(),ending.points);
+ }]);
+}
