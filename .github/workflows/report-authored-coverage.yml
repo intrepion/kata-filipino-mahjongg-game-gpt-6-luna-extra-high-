@@ -1,0 +1,21 @@
+name: Report authored coverage
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '24'
+      - run: npm ci --prefix .github/coverage --ignore-scripts --no-audit --no-fund
+      - run: npm install --prefix "$RUNNER_TEMP/arcade-coverage" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.64.1
+      - run: '"$RUNNER_TEMP/arcade-coverage/node_modules/.bin/playwright" install --with-deps chromium'
+      - name: Run localhost game coverage
+        run: NODE_PATH="$RUNNER_TEMP/arcade-coverage/node_modules" node .github/coverage/report.cjs
