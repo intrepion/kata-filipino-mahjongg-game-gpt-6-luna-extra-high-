@@ -54,9 +54,45 @@ module.exports.push(
   await page.getByRole('button',{name:/Secret Kang · 7/}).click();
   assert.match(await page.locator('#statusText').innerText(),/declares a Secret Kang/);
   assert.equal(await hand.count(),14);
+  assert.ok(await page.locator('#seat-0 [data-tile-id][title="Select 8 Characters"]').count());
   assert.equal(await page.locator('.score-chip.current .score-value').innerText(),'3');
   const discard=page.getByRole('button',{name:'Discard',exact:true});
   assert.equal(await discard.isEnabled(),false);
   await hand.first().click();assert.equal(await discard.isEnabled(),true);
+ }]
+);
+
+async function firstClaim(page,go,seed) {
+  await page.clock.install();await go(seed);
+  await page.locator('#seat-0 [data-tile-id]').first().click();
+  await page.getByRole('button',{name:'Discard',exact:true}).click();
+  await page.clock.runFor(12000);
+  await page.locator('[data-claim-index]').first().waitFor();
+}
+
+for(const [seed,call,tile] of [[4,'PUNG','7 Characters'],[7,'CHOW 7–8','9 Characters'],[52,'KANG','9 Characters']]){
+ module.exports.push([call+' takes the actual latest discard',async(page,go)=>{
+  await firstClaim(page,go,seed);
+  assert.match(await page.locator('#lastDiscard').innerText(),/CLAIM WINDOW OPEN/);
+  await page.getByRole('button',{name:call,exact:true}).click();
+  const outcome=await page.locator('#statusText').innerText();
+  assert.ok(outcome.includes(tile)&&outcome.toLowerCase().includes(call.toLowerCase()));
+  assert.match(await page.locator('#lastDiscard').innerText(),/TAKEN BY YOU/);
+ }]);
+}
+
+module.exports.push(
+ ['Todas applies the discard-win result',async(page,go)=>{
+  await firstClaim(page,go,290);
+  await page.getByRole('button',{name:/TODAS · WIN/}).click();
+  await page.locator('#resultDialog').waitFor();
+  assert.match(await page.locator('#resultEyebrow').innerText(),/TODAS · DISCARD WIN/);
+  assert.match(await page.locator('#resultTitle').innerText(),/Mahjong!/);
+ }],
+ ['passing an available Pung resumes the table',async(page,go)=>{
+  await firstClaim(page,go,4);
+  await page.getByRole('button',{name:'Pass',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'PUNG',exact:true}).count(),0);
+  assert.equal(await page.locator('#seat-0 .meld-area .meld').count(),0);
  }]
 );
