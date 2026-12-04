@@ -31,3 +31,32 @@ module.exports=[
   assert.equal(await page.locator('#seat-0 [data-tile-id="'+id+'"]').count(),0);
  }]
 ];
+
+module.exports.push(
+ ['Bunot reports the exact payout and carries scores to the next hand',async(page,go)=>{
+  await page.clock.install();await go(38453);
+  await page.getByRole('button',{name:/Bunot/}).click();
+  const dialog=page.locator('#resultDialog');await dialog.waitFor();
+  assert.match(await page.locator('#resultTitle').innerText(),/Mahjong!/);
+  assert.match(await page.locator('#resultCopy').innerText(),/five báhay and a pair at 2×/);
+  assert.match(await page.locator('#resultScore').innerText(),/Ate Nena pays 4/);
+  const score=page.locator('.score-chip.current .score-value');
+  assert.equal(await score.innerText(),'12');
+  await page.locator('#nextHandButton').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.match(await page.locator('#roundLabel').innerText(),/HAND 2/);
+  assert.equal(await score.innerText(),'12');
+ }],
+ ['Secret Kang collects a point from each opponent and keeps the discard turn',async(page,go)=>{
+  await go(132);
+  const hand=page.locator('#seat-0 [data-tile-id]');
+  assert.equal(await hand.count(),17);
+  await page.getByRole('button',{name:/Secret Kang · 7/}).click();
+  assert.match(await page.locator('#statusText').innerText(),/declares a Secret Kang/);
+  assert.equal(await hand.count(),14);
+  assert.equal(await page.locator('.score-chip.current .score-value').innerText(),'3');
+  const discard=page.getByRole('button',{name:'Discard',exact:true});
+  assert.equal(await discard.isEnabled(),false);
+  await hand.first().click();assert.equal(await discard.isEnabled(),true);
+ }]
+);
