@@ -5,6 +5,7 @@ module.exports=[
   await go(194);
   const rules=page.locator('#rulesDialog');
   await page.locator('#rulesButton').click();await rules.waitFor();
+  await page.keyboard.press('Tab');assert.ok(await rules.isVisible());
   await page.keyboard.press('Escape');await rules.waitFor({state:'hidden'});
   await page.locator('#rulesButton').click();await rules.waitFor();
   await page.locator('#gotItButton').click();await rules.waitFor({state:'hidden'});
@@ -129,3 +130,187 @@ for(const ending of [
   assert.equal(await score.innerText(),savedPoints);
  }]);
 }
+
+// The coverage runner alone stages the deck/hand; clicks still use the shipped event handlers.
+module.exports.push(
+ ['Siete Pares, flush, and all-Pung scoring preserve the promised hand bonuses',async(page,go)=>{
+  await page.clock.install();await go(12);
+  for(const [name,expected] of [['siete','Siete Pares'],['sieteChow','Siete Pares'],['pungs','Puro Pung'],['escalera','Escalera']]){
+   await page.evaluate(kind=>{
+    byId('resultDialog').hidden=true;createGame(false,1);
+    const p=state.players[0];
+    const suits={
+     siete:[['dots',[1,1,1,4,4,7,7]],['bamboo',[2,2,5,5,8,8]],['characters',[3,3,6,6]]],
+     sieteChow:[['dots',[1,2,3,4,4,7,7]],['bamboo',[2,2,5,5,8,8]],['characters',[3,3,6,6]]],
+     pungs:[['dots',[1,1,1,2,2,2,4,4,4,6,6,6,8,8,8,9,9]]],
+     escalera:[['dots',[1,2,3,4,5,6,7,8,9]],['bamboo',[2,2,2]],['characters',[1,2,3,8,8]]],
+    };
+    p.flowers=[];p.melds=[];
+    p.hand=suits[kind].flatMap(([suit,ranks])=>ranks.map(rank=>makeTile(suit,rank)));
+    state.drawnTileId=p.hand.at(-1).id;
+    state.players.forEach(player=>player.score=0);
+    render();
+   },name);
+   await page.getByRole('button',{name:/Bunot/}).click();
+   await page.locator('#resultDialog').waitFor();
+   const description=await page.locator('#resultCopy').innerText();
+   assert.ok(description.includes(expected),description);
+   assert.match(description,/Lihim · Concealed/);
+   assert.match(description,/No Flores/);
+   if(name==='pungs')assert.match(description,/Flush/);
+   const scores=await page.locator('.score-value').allTextContents();
+   assert.equal(scores.map(Number).reduce((a,b)=>a+b,0),0);
+  }
+ }],
+ ['Sagása upgrades an exposed Pung without secret-Kang payments',async(page,go)=>{
+  await go(7);
+  await page.evaluate(()=>{
+   const p=state.players[0], drawn=makeTile('bamboo',6);
+   p.hand=[drawn,makeTile('dots',1),makeTile('dots',3),makeTile('characters',2)];
+   p.melds=[{type:'pung',tiles:[makeTile('bamboo',6),makeTile('bamboo',6),makeTile('bamboo',6)],concealed:false,fromIndex:2}];
+   state.wall=[makeTile('characters',7)];state.front=0;state.back=0;
+   state.drawnTileId=drawn.id;
+   render();
+  });
+  await page.getByRole('button',{name:/Sag.sa/}).click();
+  const seat=page.locator('#seat-0');
+  assert.match(await seat.locator('.meld-name').innerText(),/^KANG$/);
+  assert.match(await seat.locator('.meld-source').innerText(),/TESS/);
+  assert.match(await page.locator('#activityFeed').innerText(),/upgraded a Pung to Kang/);
+  assert.equal(await seat.locator('.last-drawn').getAttribute('title'),'Select 7 Characters');
+  assert.deepEqual(await page.locator('.score-value').allTextContents(),['0','0','0','0']);
+ }],
+ ['an equal-priority closer claim takes precedence and a stale reply does not win',async(page,go)=>{
+  await page.clock.install();await go(32);
+  await page.evaluate(()=>{
+   const tile=makeTile('dots',5);
+   for(const p of state.players){p.hand=[];p.melds=[];p.discards=[];}
+   state.players[0].hand=[makeTile('dots',5),makeTile('dots',5),makeTile('characters',1)];
+   state.players[3].hand=[makeTile('bamboo',1),makeTile('dots',5),makeTile('dots',5)];
+   // Seat 2 discarded. Seat 3's equal Pung is nearer than seat 0's.
+   const entry={tile,from:2,claimed:false};
+   state.players[2].discards.push(entry);
+   state.lastDiscard=state.pending={tile,from:2,entry};
+   state.phase='claim';state.turn=2;
+   beginClaims();
+  });
+  assert.match(await page.locator('#actionHint').innerText(),/lower-priority call/i);
+  assert.equal(await page.getByRole('button',{name:'PUNG',exact:true}).count(),0);
+  await page.evaluate(()=>resolveClaims({type:'pung',key:'dots-5',priority:2,label:'Pung'}));
+  assert.match(await page.locator('#activityFeed').innerText(),/Your Pung was beaten by Pung/);
+  assert.match(await page.locator('#seat-3 .meld-name').innerText(),/PUNG/);
+  const audit=await page.locator('#activityFeed').innerText();
+  await page.evaluate(()=>resolveClaims(null));
+  assert.equal(await page.locator('#activityFeed').innerText(),audit);
+ }],
+ ['empty replacement draw and stale bot work cannot mutate a completed hand',async(page,go)=>{
+  await page.clock.install();await go(7);
+  await page.evaluate(()=>{
+   const p=state.players[0];
+   p.hand=Array.from({length:4},()=>makeTile('dots',8));
+   state.wall=[makeTile(null,null,FLOWERS[0])];state.front=0;state.back=0;
+   state.phase='discard';state.turn=0;
+   render();
+  });
+  await page.getByRole('button',{name:/Secret Kang/}).click();
+  assert.match(await page.locator('#resultEyebrow').innerText(),/WALL EXHAUSTED/);
+  const scores=await page.locator('.score-value').allTextContents();
+  await page.evaluate(()=>{finishDraw();runBotDiscard();finishHand(1,'Bunot',null);});
+  assert.deepEqual(await page.locator('.score-value').allTextContents(),scores);
+  await page.evaluate(()=>{
+   byId('resultDialog').hidden=true;createGame(false,1);
+   state.wall=[];state.front=0;state.back=-1;state.turn=1;state.phase='draw';
+   void runBotTurn();
+  });
+  await page.clock.runFor(500);
+  assert.match(await page.locator('#resultEyebrow').innerText(),/WALL EXHAUSTED/);
+ }]
+);
+
+module.exports.push(
+ ['a winning call stays available while a lesser Chow is blocked',async(page,go)=>{
+  await page.clock.install();await go(22);
+  const stateBefore=await page.evaluate(()=>{
+   for(const p of state.players){p.hand=[];p.melds=[];p.discards=[];}
+   state.players[0].hand=[
+    ...[1,1,1,3,4,9,9,9].map(n=>makeTile('dots',n)),
+    ...[1,2,3].map(n=>makeTile('bamboo',n)),
+    ...[1,2,3,8,8].map(n=>makeTile('characters',n)),
+   ];
+   state.players[1].hand=[makeTile('dots',5),makeTile('dots',5)];
+   const tile=makeTile('dots',5),entry={tile,from:3,claimed:false};
+   state.players[3].discards.push(entry);
+   state.lastDiscard=state.pending={entry,tile,from:3};
+   state.phase='claim';state.turn=3;
+   beginClaims();
+   return state.blockedClaimOptions.length;
+  });
+  assert.equal(stateBefore,1);
+  assert.match(await page.locator('#actionHint').innerText(),/Only calls that beat the higher-priority claim/);
+  assert.equal(await page.getByRole('button',{name:/Chow/}).count(),0);
+  await page.getByRole('button',{name:'TODAS · WIN',exact:true}).click();
+  assert.match(await page.locator('#resultEyebrow').innerText(),/TODAS/);
+  assert.match(await page.locator('#resultTitle').innerText(),/Mahjong!/);
+ }],
+ ['a reset invalidates computer timers both before and after the draw',async(page,go)=>{
+  await page.clock.install();await go(67);
+  for(const delay of [380,810]){
+   await page.evaluate(()=>{
+    createGame(false,1);
+    state.players[1].hand=[makeTile('dots',3)];
+    state.wall=[makeTile('dots',4)];state.front=0;state.back=0;
+    startTurn(1);
+   });
+   await page.clock.runFor(delay);
+   page.once('dialog',dialog=>dialog.accept());
+   await page.locator('#newGameButton').click();
+   const tiles=await page.locator('#seat-0 [data-tile-id]').allTextContents();
+   const wall=await page.locator('#wallCount').innerText();
+   await page.clock.runFor(1800);
+   assert.deepEqual(await page.locator('#seat-0 [data-tile-id]').allTextContents(),tiles);
+   assert.equal(await page.locator('#wallCount').innerText(),wall);
+   assert.match(await page.locator('#actionHint').innerText(),/Choose a tile/);
+  }
+ }],
+ ['a computer Kang exposes the called tile and safely conceals its replacement',async(page,go)=>{
+  await page.clock.install();await go(77);
+  await page.evaluate(()=>{
+   for(const p of state.players){p.hand=[];p.melds=[];p.discards=[];}
+   state.players[1].hand=[...Array.from({length:3},()=>makeTile('dots',5)),makeTile('characters',1)];
+   const tile=makeTile('dots',5),entry={tile,from:0,claimed:false};
+   state.players[0].discards.push(entry);
+   state.lastDiscard=state.pending={entry,tile,from:0};
+   state.phase='claim';state.turn=0;
+   state.wall=[makeTile('bamboo',7)];state.front=0;state.back=0;
+   beginClaims();
+  });
+  await page.clock.runFor(510);
+  assert.equal(await page.locator('#seat-1 .meld-name').innerText(),'KANG');
+  assert.match(await page.locator('#activityFeed').innerText(),/Ate Nena took a replacement from the back wall/);
+  assert.doesNotMatch(await page.locator('#activityFeed').innerText(),/7 Sticks/);
+  assert.match(await page.locator('#wallCount').innerText(),/^WALL 0$/);
+ }]
+);
+
+module.exports.push(
+ ['a last flower ends the hand whether drawn or taken as a Kang replacement',async(page,go)=>{
+  await go(77);
+  for(const route of ['front','back']){
+   await page.evaluate(from=>{
+    byId('resultDialog').hidden=true;createGame(false,1);
+    for(const p of state.players){p.hand=[];p.melds=[];p.discards=[];p.flowers=[];}
+    state.wall=[makeTile(null,null,FLOWERS[0])];state.front=0;state.back=0;
+    if(from==='front'){startTurn(0);return;}
+    state.players[0].hand=Array.from({length:3},()=>makeTile('dots',5));
+    const tile=makeTile('dots',5),entry={tile,from:3,claimed:false};
+    state.players[3].discards.push(entry);
+    state.lastDiscard=state.pending={entry,tile,from:3};
+    state.phase='claim';state.turn=3;
+    beginClaims();
+   },route);
+   if(route==='back')await page.getByRole('button',{name:'KANG',exact:true}).click();
+   assert.match(await page.locator('#resultEyebrow').innerText(),/WALL EXHAUSTED/);
+   assert.deepEqual(await page.locator('.score-value').allTextContents(),['0','0','0','0']);
+  }
+ }]
+);
