@@ -9,6 +9,10 @@ module.exports=[
   await page.keyboard.press('Escape');await rules.waitFor({state:'hidden'});
   await page.locator('#rulesButton').click();await rules.waitFor();
   await page.locator('#gotItButton').click();await rules.waitFor({state:'hidden'});
+  await page.locator('#rulesButton').click();await rules.waitFor();
+  await rules.getByRole('heading',{name:'Win & score'}).click();
+  assert.ok(await rules.isVisible());
+  await rules.click({position:{x:5,y:5}});await rules.waitFor({state:'hidden'});
   page.once('dialog',dialog=>dialog.dismiss());
   await page.locator('#newGameButton').click();
   assert.match(await page.locator('#roundLabel').innerText(),/HAND 1/);
@@ -312,5 +316,74 @@ module.exports.push(
    assert.match(await page.locator('#resultEyebrow').innerText(),/WALL EXHAUSTED/);
    assert.deepEqual(await page.locator('.score-value').allTextContents(),['0','0','0','0']);
   }
+ }]
+);
+
+module.exports.push(
+ ['a computer can win on the replacement from either kind of Kang',async(page,go)=>{
+  await page.clock.install();await go(77);
+  for(const route of ['called','secret']){
+   await page.evaluate(kind=>{
+    byId('resultDialog').hidden=true;createGame(false,1);
+    for(const p of state.players){p.hand=[];p.melds=[];p.discards=[];p.flowers=[];p.score=0;}
+    state.players[1].hand=[
+     ...[1,2,3,5,5,5,7,8,9].map(n=>makeTile('dots',n)),
+     ...[1,2,3].map(n=>makeTile('bamboo',n)),
+     ...[4,4,4,8].map(n=>makeTile('characters',n)),
+    ];
+    const fourth=makeTile('characters',4), match=makeTile('characters',8);
+    if(kind==='secret'){
+     state.wall=[fourth,match];state.front=0;state.back=1;startTurn(1);return;
+    }
+    state.wall=[match];state.front=0;state.back=0;
+    const entry={tile:fourth,from:0,claimed:false};
+    state.players[0].discards.push(entry);
+    state.lastDiscard=state.pending={entry,tile:fourth,from:0};
+    state.phase='claim';state.turn=0;
+    beginClaims();
+   },route);
+   await page.clock.runFor(2500);
+   assert.match(await page.locator('#resultEyebrow').innerText(),/BUNOT/);
+   assert.match(await page.locator('#resultTitle').innerText(),/Ate Nena/);
+   assert.equal(await page.locator('#seat-1 .meld-name').innerText(),route==='secret'?'SECRET KANG':'KANG');
+   const scores=(await page.locator('.score-value').allTextContents()).map(Number);
+   assert.ok(scores[1]>0);
+   assert.equal(scores.reduce((total,n)=>total+n,0),0);
+  }
+ }]
+);
+
+module.exports.push(
+ ['seven pairs can win with an open set, but not from a stale win button',async(page,go)=>{
+  await go(22);
+  await page.evaluate(()=>{
+   const p=state.players[0];
+   p.hand=[
+    ...[1,1,4,4,7,7].map(n=>makeTile('dots',n)),
+    ...[2,2,5,5,8,8].map(n=>makeTile('bamboo',n)),
+    ...[3,3].map(n=>makeTile('characters',n)),
+   ];
+   p.melds=[{type:'pung',tiles:[makeTile('characters',6),makeTile('characters',6),makeTile('characters',6)],concealed:false,fromIndex:3}];
+   p.flowers=[makeTile(null,null,FLOWERS[0])];
+   state.drawnTileId=p.hand.at(-1).id;
+   render();
+  });
+  const win=page.getByRole('button',{name:/Bunot/});
+  await win.waitFor();
+  // Keep the rendered action alive for one callback after the hand changes.
+  await page.evaluate(()=>{state.players[0].hand.pop();});
+  await win.click();
+  assert.match(await page.locator('#statusText').innerText(),/does not make a legal win/);
+  assert.equal(await page.locator('#resultDialog').isVisible(),false);
+  await page.evaluate(()=>{
+   const tile=makeTile('characters',3);
+   state.players[0].hand.push(tile);
+   state.drawnTileId=tile.id;
+   render();
+  });
+  await win.click();
+  const summary=await page.locator('#resultCopy').innerText();
+  assert.match(summary,/Siete Pares/);
+  assert.doesNotMatch(summary,/Concealed|No Flores/);
  }]
 );
